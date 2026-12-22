@@ -1,0 +1,288 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum ProjectStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum MediaResourceType {
+  IMAGE
+  VIDEO
+  RAW
+  AUDIO
+}
+
+enum BillingInterval {
+  ONE_TIME
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  INCOMPLETE
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+  UNPAID
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum QRCodeStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum UsageType {
+  QR_GENERATED
+}
+
+enum WebhookProcessingStatus {
+  RECEIVED
+  PROCESSED
+  FAILED
+}
+
+model User {
+  id        String     @id @default(cuid())
+  clerkId   String     @unique
+  email     String?    @unique
+  name      String?
+  avatar    String?
+  status    UserStatus @default(ACTIVE)
+  deletedAt DateTime?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  projects      Project[]
+  mediaAssets   MediaAsset[]
+  subscriptions Subscription[]
+  payments      Payment[]
+  qrCodes       QRCode[]
+  usageRecords  UsageRecord[]
+
+  @@index([status, createdAt])
+}
+
+model Template {
+  id            String   @id @default(cuid())
+  name          String
+  slug          String   @unique
+  description   String
+  category      String
+  thumbnail     String?
+  configuration Json
+  version       Int      @default(1)
+  isActive      Boolean  @default(true)
+  isPremium     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  projects Project[]
+
+  @@index([isActive, category, isPremium])
+}
+
+model Project {
+  id               String        @id @default(cuid())
+  userId           String?
+  templateId       String
+  templateVersion  Int           @default(1)
+  title            String
+  slug             String?       @unique
+  status           ProjectStatus @default(DRAFT)
+  content          Json
+  theme            Json
+  settings         Json
+  guestTokenHash   String?       @unique
+  guestExpiresAt   DateTime?
+  publishedAt      DateTime?
+  archivedAt       DateTime?
+  deletedAt        DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  user        User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  template    Template     @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  mediaAssets MediaAsset[]
+  qrCodes     QRCode[]
+
+  @@index([userId, status, updatedAt])
+  @@index([templateId, status])
+  @@index([templateId, templateVersion])
+  @@index([status, publishedAt])
+  @@index([guestExpiresAt])
+}
+
+model MediaAsset {
+  id           String            @id @default(cuid())
+  userId       String?
+  projectId    String?
+  guestTokenHash String?
+  guestExpiresAt DateTime?
+  publicId     String            @unique
+  secureUrl    String
+  resourceType MediaResourceType
+  format       String
+  fileSize     BigInt
+  width        Int?
+  height       Int?
+  duration     Float?
+  createdAt    DateTime          @default(now())
+
+  user    User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([projectId])
+  @@index([guestTokenHash, guestExpiresAt])
+}
+
+model SubscriptionPlan {
+  id             String         @id @default(cuid())
+  name           String
+  slug           String         @unique
+  description    String
+  priceMinor      Int?
+  currency        String?         @db.VarChar(3)
+  billingInterval BillingInterval?
+  qrLimit         Int?
+  features       Json
+  isActive       Boolean        @default(true)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  subscriptions Subscription[]
+  paymentProducts PaymentPlanProduct[]
+
+  @@index([isActive, priceMinor])
+}
+
+model PaymentPlanProduct {
+  id                String   @id @default(cuid())
+  planId            String
+  provider          String
+  providerProductId String
+  createdAt         DateTime @default(now())
+
+  plan SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerProductId])
+  @@unique([provider, planId])
+  @@index([planId])
+}
+
+model Subscription {
+  id                     String             @id @default(cuid())
+  userId                 String
+  planId                 String
+  provider               String
+  providerCustomerId     String?
+  providerSubscriptionId String?
+  status                 SubscriptionStatus @default(INCOMPLETE)
+  currentPeriodStart     DateTime?
+  currentPeriodEnd       DateTime?
+  qrUsed                 Int                @default(0)
+  cancelAtPeriodEnd      Boolean            @default(false)
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan         SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  payments     Payment[]
+  usageRecords UsageRecord[]
+
+  @@index([userId, status, currentPeriodEnd])
+  @@index([provider, providerCustomerId])
+  @@unique([provider, providerSubscriptionId])
+}
+
+model Payment {
+  id               String        @id @default(cuid())
+  userId           String
+  subscriptionId   String?
+  provider         String
+  providerPaymentId String
+  amountMinor      Int
+  currency         String        @db.VarChar(3)
+  status           PaymentStatus @default(PENDING)
+  paidAt           DateTime?
+  createdAt        DateTime      @default(now())
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@unique([provider, providerPaymentId])
+  @@index([userId, createdAt])
+  @@index([subscriptionId, status])
+}
+
+model QRCode {
+  id                 String       @id @default(cuid())
+  userId             String
+  projectId          String
+  code               String       @unique
+  destinationUrl     String
+  designConfiguration Json
+  imageUrl           String?
+  status             QRCodeStatus @default(ACTIVE)
+  createdAt          DateTime     @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([projectId, status])
+  @@unique([userId, projectId])
+}
+
+model UsageRecord {
+  id             String    @id @default(cuid())
+  userId         String
+  subscriptionId String?
+  usageType      UsageType
+  quantity       Int       @default(1)
+  referenceId    String?
+  createdAt      DateTime  @default(now())
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, usageType, createdAt])
+  @@index([subscriptionId, usageType])
+  @@index([referenceId])
+  @@unique([usageType, referenceId])
+}
+
+model WebhookEvent {
+  id               String                  @id @default(cuid())
+  provider         String
+  eventId          String
+  eventType        String
+  processingStatus WebhookProcessingStatus @default(RECEIVED)
+  processedAt      DateTime?
+  createdAt        DateTime                @default(now())
+
+  @@unique([provider, eventId])
+  @@index([processingStatus, createdAt])
+}
